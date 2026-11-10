@@ -124,10 +124,18 @@ the CI setup action together.
 `program-id` recipe seds it, and Codama only recognizes the unqualified macro
 call. Keep it a single literal line.
 
-**The program is not deployed.** There is no deploy recipe or release
-workflow. The program keypair lives at `keys/know_your_quantum-keypair.json`,
-which is gitignored; never commit it or read it into a log. The program must
-be made immutable before any cutoff slot is relied on.
+**The program is not deployed.** `.github/workflows/release.yml` (ported
+from `solana-record-service`) only upgrades: it writes a buffer and upgrades
+on devnet, and on mainnet exports a Squads transaction with the vault as
+buffer authority, so the first deploy on each cluster is manual. It builds
+with `solana-verify` on `BASE_IMAGE`, pinned by digest: the program has no
+`solana-program` dependency, so `solana-verify` cannot pick an image itself
+and its default is too old for the lockfile. `build-verified` and
+`verify-build` must get the same image or the verify PDA will not match. The
+program keypair lives at `keys/know_your_quantum-keypair.json`, which is
+gitignored; never commit it or read it into a log. The program must be made
+immutable before any cutoff slot is relied on, and the workflow has no step
+for that.
 
 ## Conventions
 
@@ -141,6 +149,8 @@ be made immutable before any cutoff slot is relied on.
   `Cargo.toml` moves the program and the Rust client together. The TypeScript
   client's version lives in `clients/typescript/package.json` and must be
   bumped separately.
+- The TypeScript client is `"private": true`: it is not published, only
+  bundled into the CLI. npm refuses to publish it until that is removed.
 - Releases are tagged per artifact: `program-vX.Y.Z`, `rust-client-vX.Y.Z`
   (pushed by the `Publish Rust Client` workflow), `ts-client-vX.Y.Z`
   (pushed by `Publish TypeScript Client`) and `cli-vX.Y.Z` (pushed by

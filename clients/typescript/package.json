@@ -1,6 +1,7 @@
 {
   "name": "@solana/know-your-quantum",
   "version": "0.1.0",
+  "private": true,
   "repository": "git@github.com:solana-foundation/know-your-quantum.git",
   "sideEffects": false,
   "main": "./dist/src/index.js",
