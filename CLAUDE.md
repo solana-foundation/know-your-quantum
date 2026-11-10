@@ -149,6 +149,8 @@ for that.
   `Cargo.toml` moves the program and the Rust client together. The TypeScript
   client's version lives in `clients/typescript/package.json` and must be
   bumped separately.
+- The TypeScript client is `"private": true`: it is not published, only
+  bundled into the CLI. npm refuses to publish it until that is removed.
 - Releases are tagged per artifact: `program-vX.Y.Z`, `rust-client-vX.Y.Z`
   (pushed by the `Publish Rust Client` workflow), `ts-client-vX.Y.Z`
   (pushed by `Publish TypeScript Client`) and `cli-vX.Y.Z` (pushed by
