@@ -158,8 +158,8 @@ type Device = { send(cla: number, ins: number, p1: number, p2: number, data: Buf
 const LEDGER_ERRORS: Record<number, string> = {
     0x6808: 'enable blind signing in the Solana app settings on the Ledger',
     0x6985: 'rejected on the Ledger',
-    0x6a80: 'the Ledger Solana app cannot parse this transaction: it does not support v1 transactions yet',
-    0x6a81: 'the Ledger Solana app cannot parse this transaction: it does not support v1 transactions yet',
+    0x6a80: 'update the Solana app on the Ledger: this version cannot sign v1 transactions',
+    0x6a81: 'update the Solana app on the Ledger: this version cannot sign v1 transactions',
 };
 
 async function ledger(): Promise<Owner> {

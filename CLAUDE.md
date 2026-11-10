@@ -85,13 +85,13 @@ cli-test` (`cli/test/`) runs the CLI against an embedded Surfpool
 (`@solana/surfpool`) with that feature enabled; the CLI takes `--ws` because Surfpool's WebSocket port is not the RPC port
 plus one.
 
-**`--ledger` talks APDUs directly, and the Ledger app cannot sign v1 yet.**
+**`--ledger` talks APDUs directly.**
 `ledger()` in `cli/src/kyq.ts` sends GET_PUBKEY (`0x05`), SIGN (`0x06`) and
 SIGN_OFFCHAIN (`0x07`) itself instead of using `@ledgerhq/hw-app-solana`,
 whose ESM build does not load in plain Node. The Ledger signs the derivation
-message like any other wallet. The Ledger Solana app (1.16.1) rejects v1
-transactions while parsing the header (`0x6a80`/`0x6a81`), so `--ledger`
-registration fails until it ships v1 support. The CLI has no emulator code:
+message like any other wallet. Solana app versions without v1 support reject
+v1 transactions while parsing the header (`0x6a80`/`0x6a81`), which the CLI
+reports as an outdated app. The CLI has no emulator code:
 with `KYQ_SPECULOS_URL` set, `cli/test/kyq.test.ts` runs it with
 `--require cli/test/speculos.cjs`, a module hook that answers the HID transport
 import with one that talks to a Speculos emulator. The `ledger-test` CI job

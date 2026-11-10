@@ -18,5 +18,3 @@ From a checkout, run the source with `node cli/src/kyq.ts` after `just build-cli
 The recovery phrase is read from a hidden prompt and derived at `m/44'/501'/<account>'/0'`, the path Phantom, Solflare and Backpack use. `--url` defaults to `json_rpc_url` from the Solana CLI config.
 
 `--ledger` uses the Solana app on a connected Ledger, at the same `m/44'/501'/<account>'/0'`. Wallets differ on Ledger paths (some use `m/44'/501'/<account>'`), so check that the `owner` address `kyq` prints is your wallet, and pass `--derivation-path` if it is not. The device first shows the derivation message to sign, then each transaction. Blind signing has to be enabled in the Solana app settings, because the app cannot decode Know Your Quantum instructions. `--derivation-path` overrides the path for `--mnemonic` or `--ledger`, for example `m/44'/501'/0'`.
-
-The Ledger Solana app does not support v1 transactions yet: it signs the derivation message, so `register --ledger` derives and prints the key, but the first transaction fails with "does not support v1 transactions yet". Registering from a Ledger works once the app adds v1 support.
