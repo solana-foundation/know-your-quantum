@@ -307,7 +307,7 @@ node cli/src/kyq.ts register --scheme all --keypair ~/.config/solana/id.json --u
 | **Security**   | `cargo audit` and `pnpm audit`                                 |
 | **PR hygiene** | Linked issue, commit signatures, AI disclosure and attribution |
 
-Publishing is manual. `Publish Rust Client`, `Publish TypeScript Client` and `Publish CLI` are `workflow_dispatch` only, gated on a green test run and a branch guard, default to a dry run, and authenticate to the registries over OIDC. There is no program deployment workflow yet.
+Publishing is manual. `Publish Rust Client`, `Publish TypeScript Client` and `Publish CLI` are `workflow_dispatch` only, gated on a green test run and a branch guard, default to a dry run, and authenticate to the registries over OIDC. `Release` deploys the program: `workflow_dispatch` from `main` only, it builds with `solana-verify` on a pinned image, reads the deployer keypair from Doppler over OIDC, and on devnet upgrades the program and uploads the IDL. On mainnet it only writes the buffers and prints one Squads transaction (verify PDA, IDL and upgrade) for the multisig to approve. It upgrades an existing program, so the first deploy on each cluster is manual.
 
 ## Security
 
