@@ -60,3 +60,37 @@ jobs:
 
       - name: Run CLI end-to-end test
         run: just cli-test
+
+  ledger-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      APP_SOLANA_COMMIT: af6ed454f0ed39cad8a5e1bca544ced18350a403
+      APP_BUILDER: ghcr.io/ledgerhq/ledger-app-builder/ledger-app-builder-lite@sha256:670f123c1b656bd878c5ef5fa12943fd3156fe054b0b62b3ae2dd3b01a78af58
+      SPECULOS: ghcr.io/ledgerhq/speculos@sha256:56c7ec84c903147dac28e68706d3241218a3d9beb9562dd4a8c02947b2a24f47
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - uses: ./.github/actions/setup
+        with:
+          rust-cache-key: 'rust-dev'
+
+      - name: Build the Ledger Solana app
+        run: |
+          git init -q app-solana
+          git -C app-solana fetch -q --depth 1 https://github.com/LedgerHQ/app-solana "$APP_SOLANA_COMMIT"
+          git -C app-solana checkout -q FETCH_HEAD
+          docker run --rm -v "$PWD/app-solana:/app" -w /app "$APP_BUILDER" bash -c 'BOLOS_SDK=$NANOSP_SDK make -j4'
+
+      - name: Start Speculos
+        run: |
+          docker run -d --name speculos -p 127.0.0.1:5000:5000 -v "$PWD/app-solana/build/nanos2/bin:/apps:ro" "$SPECULOS" \
+            --model nanosp /apps/app.elf --display headless --api-port 5000
+          timeout 60 bash -c 'until curl -sf http://127.0.0.1:5000/events | grep -q "app is ready"; do sleep 1; done'
+
+      - name: Run CLI end-to-end test with a Ledger
+        env:
+          KYQ_SPECULOS_URL: http://127.0.0.1:5000
+        run: just cli-test

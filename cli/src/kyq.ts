@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
@@ -20,9 +21,12 @@ import {
     estimateAndSetResourceLimitsFactory,
     estimateResourceLimitsFactory,
     fillTransactionMessageProvisoryResourceLimits,
+    getAddressDecoder,
     getSignatureFromTransaction,
     type Instruction,
-    type KeyPairSigner,
+    type SignatureBytes,
+    type TransactionPartialSigner,
+    type TransactionSigner,
     pipe,
     sendAndConfirmTransactionFactory,
     setTransactionMessageFeePayerSigner,
@@ -30,7 +34,9 @@ import {
     signTransactionMessageWithSigners,
 } from '@solana/kit';
 import {
+    derivationMessage,
     deriveFromSecret,
+    deriveFromSignature,
     fetchMaybeRecord,
     findRecordPda,
     getCloseInstruction,
@@ -41,14 +47,18 @@ import {
     Status,
     verifyRecord,
     type Cluster,
+    type PqKeypair,
 } from '@solana/know-your-quantum';
 
 const USAGE = `Usage:
-  kyq register --scheme <ml-dsa|slh-dsa|all> (--keypair <file> | --mnemonic [--account <n>]) [--payer <file>] [--url <rpc>]
+  kyq register --scheme <ml-dsa|slh-dsa|all> <wallet> [--payer <file>] [--url <rpc>]
   kyq verify <address> [--url <rpc>]
-  kyq close --scheme <ml-dsa|slh-dsa> (--keypair <file> | --mnemonic [--account <n>]) [--url <rpc>]
+  kyq close --scheme <ml-dsa|slh-dsa> <wallet> [--url <rpc>]
 
+<wallet> is --keypair <file>, --mnemonic or --ledger.
 --mnemonic prompts for the recovery phrase; it is never read from arguments.
+--ledger signs on a Ledger running the Solana app.
+Both derive at m/44'/501'/<account>'/0', --account defaulting to 0; --derivation-path overrides the whole path.
 --url defaults to json_rpc_url in the Solana CLI config. Monikers: mainnet-beta, devnet, testnet, localhost.
 --ws overrides the WebSocket URL, which defaults to the RPC URL with its port plus one.`;
 
@@ -71,7 +81,9 @@ const { values, positionals } = parseArgs({
         scheme: { type: 'string' },
         keypair: { type: 'string' },
         mnemonic: { type: 'boolean' },
+        ledger: { type: 'boolean' },
         account: { type: 'string', default: '0' },
+        'derivation-path': { type: 'string' },
         payer: { type: 'string' },
         url: { type: 'string' },
         ws: { type: 'string' },
@@ -126,19 +138,105 @@ function slip10(seed: Uint8Array, path: number[]): Uint8Array {
     return node.subarray(0, 32);
 }
 
-async function owner(): Promise<{ signer: KeyPairSigner; secret: Uint8Array }> {
-    if (values.keypair && values.mnemonic) fail('pass --keypair or --mnemonic, not both');
+type Owner = { signer: TransactionSigner; derive: (cluster: Cluster, scheme: Scheme) => Promise<PqKeypair> };
+
+function derivationPath(fallback: number[]): number[] {
+    const path = values['derivation-path'];
+    if (!path) return fallback;
+    const parts = path.replace(/^m\//, '').split('/');
+    if (!parts.every(part => /^\d+'$/.test(part)))
+        fail("--derivation-path must be all hardened, like m/44'/501'/0'/0'");
+    return parts.map(part => parseInt(part));
+}
+
+function fromSecret(secret: Uint8Array, signer: TransactionSigner): Owner {
+    return { signer, derive: (cluster, scheme) => Promise.resolve(deriveFromSecret(secret, cluster, scheme)) };
+}
+
+type Device = { send(cla: number, ins: number, p1: number, p2: number, data: Buffer): Promise<Buffer> };
+
+const LEDGER_ERRORS: Record<number, string> = {
+    0x6808: 'enable blind signing in the Solana app settings on the Ledger',
+    0x6985: 'rejected on the Ledger',
+    0x6a80: 'the Ledger Solana app cannot parse this transaction: it does not support v1 transactions yet',
+    0x6a81: 'the Ledger Solana app cannot parse this transaction: it does not support v1 transactions yet',
+};
+
+function speculos(url: string): Device {
+    return {
+        async send(cla, ins, p1, p2, data) {
+            const apdu = Buffer.concat([Buffer.from([cla, ins, p1, p2, data.length]), data]);
+            const response = await fetch(`${url}/apdu`, {
+                method: 'POST',
+                body: JSON.stringify({ data: apdu.toString('hex') }),
+            });
+            const out = Buffer.from(((await response.json()) as { data: string }).data, 'hex');
+            const statusCode = out.readUInt16BE(out.length - 2);
+            if (statusCode !== 0x9000)
+                throw Object.assign(new Error(`Ledger status 0x${statusCode.toString(16)}`), { statusCode });
+            return out;
+        },
+    };
+}
+
+async function ledger(): Promise<Owner> {
+    const path = derivationPath([44, 501, Number(values.account), 0]);
+    const encoded = Buffer.alloc(1 + 4 * path.length);
+    encoded[0] = path.length;
+    path.forEach((index, i) => encoded.writeUInt32BE((index | 0x80000000) >>> 0, 1 + 4 * i));
+    const device: Device = process.env.KYQ_SPECULOS_URL
+        ? speculos(process.env.KYQ_SPECULOS_URL)
+        : await createRequire(import.meta.url)('@ledgerhq/hw-transport-node-hid-noevents').default.create();
+    const exchange = async (ins: number, data: Buffer): Promise<Buffer> => {
+        try {
+            let p2 = 0;
+            for (; data.length > 255; data = data.subarray(255), p2 |= 0x01)
+                await device.send(0xe0, ins, 0x01, p2 | 0x02, data.subarray(0, 255));
+            return (await device.send(0xe0, ins, 0x01, p2, data)).subarray(0, -2);
+        } catch (error) {
+            const reason = LEDGER_ERRORS[(error as { statusCode?: number }).statusCode ?? 0];
+            throw reason ? new Error(reason) : error;
+        }
+    };
+    const sign = async (ins: number, message: Uint8Array) =>
+        new Uint8Array(await exchange(ins, Buffer.concat([Buffer.from([1]), encoded, message]))) as SignatureBytes;
+
+    const pubkey = await device.send(0xe0, 0x05, 0x00, 0x00, encoded);
+    const owner = getAddressDecoder().decode(pubkey.subarray(0, 32));
+    const signer: TransactionPartialSigner = {
+        address: owner,
+        async signTransactions(transactions) {
+            const signatures = [];
+            for (const transaction of transactions)
+                signatures.push({ [owner]: await sign(0x06, new Uint8Array(transaction.messageBytes)) });
+            return signatures;
+        },
+    };
+    let signature: Uint8Array | undefined;
+    return {
+        signer,
+        async derive(cluster, scheme) {
+            signature ??= await sign(0x07, derivationMessage(owner, cluster));
+            return deriveFromSignature(signature, owner, cluster, scheme);
+        },
+    };
+}
+
+async function owner(): Promise<Owner> {
+    if ([values.keypair, values.mnemonic, values.ledger].filter(Boolean).length > 1)
+        fail('pass one of --keypair, --mnemonic or --ledger');
     if (values.keypair) {
         const bytes = Uint8Array.from(JSON.parse(readFileSync(values.keypair, 'utf8')));
-        return { signer: await createKeyPairSignerFromBytes(bytes), secret: bytes.slice(0, 32) };
+        return fromSecret(bytes.slice(0, 32), await createKeyPairSignerFromBytes(bytes));
     }
     if (values.mnemonic) {
         const phrase = await prompt('Recovery phrase (hidden): ');
         if (!validateMnemonic(phrase, wordlist)) fail('invalid recovery phrase');
-        const secret = slip10(mnemonicToSeedSync(phrase), [44, 501, Number(values.account), 0]);
-        return { signer: await createKeyPairSignerFromPrivateKeyBytes(secret), secret };
+        const secret = slip10(mnemonicToSeedSync(phrase), derivationPath([44, 501, Number(values.account), 0]));
+        return fromSecret(secret, await createKeyPairSignerFromPrivateKeyBytes(secret));
     }
-    fail('pass --keypair <file> or --mnemonic');
+    if (values.ledger) return await ledger();
+    fail('pass --keypair <file>, --mnemonic or --ledger');
 }
 
 function schemes(): Scheme[] {
@@ -154,7 +252,7 @@ const sendAndConfirm = sendAndConfirmTransactionFactory({
 const setResourceLimits = estimateAndSetResourceLimitsFactory(estimateResourceLimitsFactory({ rpc }));
 const fingerprint = (bytes: Uint8Array) => bytesToHex(sha256(bytes)).slice(0, 16);
 
-async function send(feePayer: KeyPairSigner, instructions: Instruction[]): Promise<string> {
+async function send(feePayer: TransactionSigner, instructions: Instruction[]): Promise<string> {
     const { value: blockhash } = await rpc.getLatestBlockhash().send();
     const message = pipe(
         createTransactionMessage({ version: 1 }),
@@ -175,7 +273,7 @@ async function cluster(): Promise<Cluster> {
 
 async function register() {
     const scheme = schemes();
-    const { signer, secret } = await owner();
+    const { signer, derive } = await owner();
     const payer = values.payer
         ? await createKeyPairSignerFromBytes(Uint8Array.from(JSON.parse(readFileSync(values.payer, 'utf8'))))
         : signer;
@@ -185,7 +283,7 @@ async function register() {
     for (const s of scheme) {
         const [pda] = await findRecordPda({ owner: signer.address, scheme: s });
         const existing = await fetchMaybeRecord(rpc, pda);
-        const keypair = deriveFromSecret(secret, context, s);
+        const keypair = await derive(context, s);
         if (existing.exists && existing.data.status === Status.Finalized) {
             const result = verifyRecord(existing.data, context);
             const matches = result.valid && fingerprint(result.publicKey) === fingerprint(keypair.publicKey);

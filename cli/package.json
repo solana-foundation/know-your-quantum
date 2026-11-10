@@ -28,5 +28,8 @@
     "@solana/surfpool": "1.7.0",
     "tsup": "^9.0.0",
     "vitest": "^5.0.5"
+  },
+  "dependencies": {
+    "@ledgerhq/hw-transport-node-hid-noevents": "6.36.0"
   }
 }
