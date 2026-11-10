@@ -23,4 +23,4 @@ const device = {
     },
 };
 
-module.exports = { default: { create: async () => device } };
+module.exports = { default: { create: () => Promise.resolve(device) } };
