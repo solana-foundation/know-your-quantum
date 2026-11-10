@@ -293,7 +293,7 @@ just setup && just build-client
 node cli/src/kyq.ts register --scheme all --keypair ~/.config/solana/id.json --url localhost
 ```
 
-`register` derives the key, uploads it, checks the uploaded record verifies, then finalizes it; `--mnemonic` reads a recovery phrase from a hidden prompt instead. See [cli/README.md](cli/README.md). Ledger is not supported yet.
+`register` derives the key, uploads it, checks the uploaded record verifies, then finalizes it; `--mnemonic` reads a recovery phrase from a hidden prompt instead, and `--ledger` signs on a Ledger. See [cli/README.md](cli/README.md). The Ledger Solana app cannot sign v1 transactions yet, so `--ledger` derives the key but cannot register it until it does.
 
 ## CI
 

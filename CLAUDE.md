@@ -69,8 +69,13 @@ still match the frozen derivation, so both clients test against the same bytes.
 runs on Node's type stripping and imports `@solana/know-your-quantum` from the
 workspace package's `dist`, so build the client (`just build-client`) before
 running it. The published package is a single tsup bundle (`just build-cli`,
-`cli/dist/kyq.js`) with every dependency inlined, so installing it resolves no
-other package; `just cli-test` runs against that bundle, not the source. Registration is CLI-only on purpose: do not add a web flow that asks
+`cli/dist/kyq.js`) with every dependency inlined except the Ledger HID
+transport (`@ledgerhq/hw-transport-node-hid-noevents`, native `node-hid`), the
+one runtime dependency. It is loaded through `createRequire` only under
+`--ledger`, so esbuild leaves it out and nothing else needs the native module;
+the workspace denies `node-hid` its build script, so `--ledger` on real
+hardware only works from an install. `just cli-test` runs against that bundle,
+not the source. Registration is CLI-only on purpose: do not add a web flow that asks
 a wallet to sign anything the key is derived from. The CLI only sends v1
 transactions (active on every public cluster), which need resource limits set
 by simulation (a v1 message without them fails the loaded accounts cap), and
@@ -79,6 +84,18 @@ validator without the `enable_tx_v1` feature cannot run the CLI. `just
 cli-test` (`cli/test/`) runs the CLI against an embedded Surfpool
 (`@solana/surfpool`) with that feature enabled; the CLI takes `--ws` because Surfpool's WebSocket port is not the RPC port
 plus one.
+
+**`--ledger` talks APDUs directly, and the Ledger app cannot sign v1 yet.**
+`ledger()` in `cli/src/kyq.ts` sends GET_PUBKEY (`0x05`), SIGN (`0x06`) and
+SIGN_OFFCHAIN (`0x07`) itself instead of using `@ledgerhq/hw-app-solana`,
+whose ESM build does not load in plain Node. The Ledger signs the derivation
+message like any other wallet. The Ledger Solana app (1.16.1) rejects v1
+transactions while parsing the header (`0x6a80`/`0x6a81`), so `--ledger`
+registration fails until it ships v1 support. With `KYQ_SPECULOS_URL` set the
+CLI talks to a Speculos emulator instead of USB; the `ledger-test` CI job
+builds the Solana app at a pinned commit, runs Speculos (default seed) and
+runs `just cli-test` with it. The Ledger tests are skipped without that
+variable.
 
 **The IDL is written by a build script, not a CLI.** `program/build.rs` emits
 `idl/know_your_quantum.json` only when `GENERATE_IDL` is set, which
