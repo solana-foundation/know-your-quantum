@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 const PROGRAM_ID = 'kyqg5nUcw7mZP8zR9omdRn4efvk9HsHkZFYJe51WPtn';
 const TX_V1_FEATURE = 'txv1aq4pp281K9um3tnPgkfX8UqtFT6wcVW3hNezGLL';
 const KYQ = new URL('../dist/kyq.js', import.meta.url).pathname;
+const SPECULOS_HOOK = new URL('./speculos.cjs', import.meta.url).pathname;
 const PROGRAM_SO = new URL('../../target/deploy/know_your_quantum.so', import.meta.url).pathname;
 
 let surfnet: Surfnet;
@@ -30,6 +31,7 @@ function wallet(name: string, lamports = 0): { file: string; address: string } {
 
 async function kyq(...args: string[]): Promise<string> {
     const { stdout } = await promisify(execFile)('node', [
+        ...(SPECULOS ? ['--require', SPECULOS_HOOK] : []),
         KYQ,
         ...args,
         '--url',

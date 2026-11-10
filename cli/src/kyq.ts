@@ -162,31 +162,14 @@ const LEDGER_ERRORS: Record<number, string> = {
     0x6a81: 'the Ledger Solana app cannot parse this transaction: it does not support v1 transactions yet',
 };
 
-function speculos(url: string): Device {
-    return {
-        async send(cla, ins, p1, p2, data) {
-            const apdu = Buffer.concat([Buffer.from([cla, ins, p1, p2, data.length]), data]);
-            const response = await fetch(`${url}/apdu`, {
-                method: 'POST',
-                body: JSON.stringify({ data: apdu.toString('hex') }),
-            });
-            const out = Buffer.from(((await response.json()) as { data: string }).data, 'hex');
-            const statusCode = out.readUInt16BE(out.length - 2);
-            if (statusCode !== 0x9000)
-                throw Object.assign(new Error(`Ledger status 0x${statusCode.toString(16)}`), { statusCode });
-            return out;
-        },
-    };
-}
-
 async function ledger(): Promise<Owner> {
     const path = derivationPath([44, 501, Number(values.account), 0]);
     const encoded = Buffer.alloc(1 + 4 * path.length);
     encoded[0] = path.length;
     path.forEach((index, i) => encoded.writeUInt32BE((index | 0x80000000) >>> 0, 1 + 4 * i));
-    const device: Device = process.env.KYQ_SPECULOS_URL
-        ? speculos(process.env.KYQ_SPECULOS_URL)
-        : await createRequire(import.meta.url)('@ledgerhq/hw-transport-node-hid-noevents').default.create();
+    const device: Device = await createRequire(import.meta.url)(
+        '@ledgerhq/hw-transport-node-hid-noevents',
+    ).default.create();
     const exchange = async (ins: number, data: Buffer): Promise<Buffer> => {
         try {
             let p2 = 0;

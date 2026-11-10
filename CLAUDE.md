@@ -91,8 +91,10 @@ SIGN_OFFCHAIN (`0x07`) itself instead of using `@ledgerhq/hw-app-solana`,
 whose ESM build does not load in plain Node. The Ledger signs the derivation
 message like any other wallet. The Ledger Solana app (1.16.1) rejects v1
 transactions while parsing the header (`0x6a80`/`0x6a81`), so `--ledger`
-registration fails until it ships v1 support. With `KYQ_SPECULOS_URL` set the
-CLI talks to a Speculos emulator instead of USB; the `ledger-test` CI job
+registration fails until it ships v1 support. The CLI has no emulator code:
+with `KYQ_SPECULOS_URL` set, `cli/test/kyq.test.ts` runs it with
+`--require cli/test/speculos.cjs`, a module hook that answers the HID transport
+import with one that talks to a Speculos emulator. The `ledger-test` CI job
 builds the Solana app at a pinned commit, runs Speculos (default seed) and
 runs `just cli-test` with it. The Ledger tests are skipped without that
 variable.
