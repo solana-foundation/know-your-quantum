@@ -1,0 +1,49 @@
+{
+  "name": "@solana/know-your-quantum",
+  "version": "0.1.0",
+  "repository": "git@github.com:solana-foundation/know-your-quantum.git",
+  "sideEffects": false,
+  "main": "./dist/src/index.js",
+  "module": "./dist/src/index.mjs",
+  "types": "./dist/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/src/index.mjs",
+      "require": "./dist/src/index.js"
+    },
+    "./accounts": {
+      "types": "./dist/types/generated/accounts/index.d.ts",
+      "import": "./dist/src/accounts.mjs",
+      "require": "./dist/src/accounts.js"
+    },
+    "./instructions": {
+      "types": "./dist/types/generated/instructions/index.d.ts",
+      "import": "./dist/src/instructions.mjs",
+      "require": "./dist/src/instructions.js"
+    }
+  },
+  "files": [
+    "./dist/src",
+    "./dist/types",
+    "./src/"
+  ],
+  "scripts": {
+    "build": "rm -rf dist && tsup && tsc -p ./tsconfig.declarations.json",
+    "prepublishOnly": "npm run build",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@noble/curves": "^2.4.0",
+    "@noble/hashes": "^2.4.0",
+    "@noble/post-quantum": "0.7.1",
+    "@solana/kit": "^8.6.0",
+    "@types/node": "^26.6.6",
+    "tsup": "^9.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5"
+  },
+  "peerDependencies": {
+    "@solana/kit": "^8.3.0"
+  }
+}

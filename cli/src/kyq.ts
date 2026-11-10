@@ -1,0 +1,291 @@
+#!/usr/bin/env node
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { createInterface } from 'node:readline';
+import { parseArgs } from 'node:util';
+
+import { hmac } from '@noble/hashes/hmac.js';
+import { sha256, sha512 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
+import { mnemonicToSeedSync, validateMnemonic } from '@scure/bip39';
+import { wordlist } from '@scure/bip39/wordlists/english.js';
+import {
+    address,
+    appendTransactionMessageInstructions,
+    createKeyPairSignerFromBytes,
+    createKeyPairSignerFromPrivateKeyBytes,
+    createSolanaRpc,
+    createSolanaRpcSubscriptions,
+    createTransactionMessage,
+    estimateAndSetResourceLimitsFactory,
+    estimateResourceLimitsFactory,
+    fillTransactionMessageProvisoryResourceLimits,
+    getSignatureFromTransaction,
+    type Instruction,
+    type KeyPairSigner,
+    pipe,
+    sendAndConfirmTransactionFactory,
+    setTransactionMessageFeePayerSigner,
+    setTransactionMessageLifetimeUsingBlockhash,
+    signTransactionMessageWithSigners,
+} from '@solana/kit';
+import {
+    deriveFromSecret,
+    fetchMaybeRecord,
+    findRecordPda,
+    getCloseInstruction,
+    getRegisterTransactions,
+    PUBLIC_KEY_LENGTH,
+    SIGNATURE_LENGTH,
+    Scheme,
+    Status,
+    verifyRecord,
+    type Cluster,
+} from '@solana/know-your-quantum';
+
+const USAGE = `Usage:
+  kyq register --scheme <ml-dsa|slh-dsa|all> (--keypair <file> | --mnemonic [--account <n>]) [--payer <file>] [--url <rpc>]
+  kyq verify <address> [--url <rpc>]
+  kyq close --scheme <ml-dsa|slh-dsa> (--keypair <file> | --mnemonic [--account <n>]) [--url <rpc>]
+
+--mnemonic prompts for the recovery phrase; it is never read from arguments.
+--url defaults to json_rpc_url in the Solana CLI config. Monikers: mainnet-beta, devnet, testnet, localhost.
+--ws overrides the WebSocket URL, which defaults to the RPC URL with its port plus one.`;
+
+const SCHEMES: Record<string, Scheme[]> = {
+    'ml-dsa': [Scheme.MlDsa44],
+    'slh-dsa': [Scheme.SlhDsaSha2Small128],
+    all: [Scheme.MlDsa44, Scheme.SlhDsaSha2Small128],
+};
+const SCHEME_NAMES = { [Scheme.MlDsa44]: 'ml-dsa-44', [Scheme.SlhDsaSha2Small128]: 'slh-dsa-sha2-128s' };
+const MONIKERS: Record<string, string> = {
+    'mainnet-beta': 'https://api.mainnet-beta.solana.com',
+    devnet: 'https://api.devnet.solana.com',
+    testnet: 'https://api.testnet.solana.com',
+    localhost: 'http://127.0.0.1:8899',
+};
+
+const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+        scheme: { type: 'string' },
+        keypair: { type: 'string' },
+        mnemonic: { type: 'boolean' },
+        account: { type: 'string', default: '0' },
+        payer: { type: 'string' },
+        url: { type: 'string' },
+        ws: { type: 'string' },
+        help: { type: 'boolean', short: 'h' },
+    },
+});
+
+function fail(message: string): never {
+    console.error(`error: ${message}`);
+    process.exit(1);
+}
+
+function rpcUrl(): string {
+    if (values.url) return MONIKERS[values.url] ?? values.url;
+    try {
+        const config = readFileSync(`${homedir()}/.config/solana/cli/config.yml`, 'utf8');
+        const url = config.match(/^json_rpc_url:\s*"?([^"\n]+)"?/m)?.[1];
+        if (url) return url;
+    } catch {}
+    fail('no --url and no json_rpc_url in the Solana CLI config');
+}
+
+function wsUrl(http: string): string {
+    const url = new URL(http);
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    if (url.port) url.port = String(Number(url.port) + 1);
+    return url.toString();
+}
+
+function prompt(question: string): Promise<string> {
+    const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
+    const write = (rl as unknown as { _writeToOutput: (s: string) => void })._writeToOutput.bind(rl);
+    (rl as unknown as { _writeToOutput: (s: string) => void })._writeToOutput = s =>
+        write(s.startsWith(question) ? s : '');
+    return new Promise(resolve =>
+        rl.question(question, answer => {
+            rl.close();
+            process.stdout.write('\n');
+            resolve(answer.trim().split(/\s+/).join(' '));
+        }),
+    );
+}
+
+function slip10(seed: Uint8Array, path: number[]): Uint8Array {
+    let node = hmac(sha512, new TextEncoder().encode('ed25519 seed'), seed);
+    for (const index of path) {
+        const data = new Uint8Array(37);
+        data.set(node.subarray(0, 32), 1);
+        new DataView(data.buffer).setUint32(33, (index | 0x80000000) >>> 0);
+        node = hmac(sha512, node.subarray(32), data);
+    }
+    return node.subarray(0, 32);
+}
+
+async function owner(): Promise<{ signer: KeyPairSigner; secret: Uint8Array }> {
+    if (values.keypair && values.mnemonic) fail('pass --keypair or --mnemonic, not both');
+    if (values.keypair) {
+        const bytes = Uint8Array.from(JSON.parse(readFileSync(values.keypair, 'utf8')));
+        return { signer: await createKeyPairSignerFromBytes(bytes), secret: bytes.slice(0, 32) };
+    }
+    if (values.mnemonic) {
+        const phrase = await prompt('Recovery phrase (hidden): ');
+        if (!validateMnemonic(phrase, wordlist)) fail('invalid recovery phrase');
+        const secret = slip10(mnemonicToSeedSync(phrase), [44, 501, Number(values.account), 0]);
+        return { signer: await createKeyPairSignerFromPrivateKeyBytes(secret), secret };
+    }
+    fail('pass --keypair <file> or --mnemonic');
+}
+
+function schemes(): Scheme[] {
+    return SCHEMES[values.scheme ?? ''] ?? fail('--scheme must be ml-dsa, slh-dsa or all');
+}
+
+const url = rpcUrl();
+const rpc = createSolanaRpc(url);
+const sendAndConfirm = sendAndConfirmTransactionFactory({
+    rpc,
+    rpcSubscriptions: createSolanaRpcSubscriptions(values.ws ?? wsUrl(url)),
+});
+const setResourceLimits = estimateAndSetResourceLimitsFactory(estimateResourceLimitsFactory({ rpc }));
+const fingerprint = (bytes: Uint8Array) => bytesToHex(sha256(bytes)).slice(0, 16);
+
+async function send(feePayer: KeyPairSigner, instructions: Instruction[]): Promise<string> {
+    const { value: blockhash } = await rpc.getLatestBlockhash().send();
+    const message = pipe(
+        createTransactionMessage({ version: 1 }),
+        m => setTransactionMessageFeePayerSigner(feePayer, m),
+        m => setTransactionMessageLifetimeUsingBlockhash(blockhash, m),
+        m => appendTransactionMessageInstructions(instructions, m),
+    );
+    const transaction = await signTransactionMessageWithSigners(
+        await setResourceLimits(fillTransactionMessageProvisoryResourceLimits(message)),
+    );
+    await sendAndConfirm(transaction as Parameters<typeof sendAndConfirm>[0], { commitment: 'confirmed' });
+    return getSignatureFromTransaction(transaction);
+}
+
+async function cluster(): Promise<Cluster> {
+    return { genesisHash: await rpc.getGenesisHash().send() };
+}
+
+async function register() {
+    const scheme = schemes();
+    const { signer, secret } = await owner();
+    const payer = values.payer
+        ? await createKeyPairSignerFromBytes(Uint8Array.from(JSON.parse(readFileSync(values.payer, 'utf8'))))
+        : signer;
+    const context = await cluster();
+    console.log(`owner ${signer.address}\ncluster ${context.genesisHash}`);
+
+    for (const s of scheme) {
+        const [pda] = await findRecordPda({ owner: signer.address, scheme: s });
+        const existing = await fetchMaybeRecord(rpc, pda);
+        const keypair = deriveFromSecret(secret, context, s);
+        if (existing.exists && existing.data.status === Status.Finalized) {
+            const result = verifyRecord(existing.data, context);
+            const matches = result.valid && fingerprint(result.publicKey) === fingerprint(keypair.publicKey);
+            console.log(
+                matches
+                    ? `${SCHEME_NAMES[s]}: already finalized at slot ${existing.data.slot}, derived key matches`
+                    : `${SCHEME_NAMES[s]}: already finalized at slot ${existing.data.slot}, but the derived key DOES NOT MATCH the record`,
+            );
+            if (!matches) process.exitCode = 1;
+            continue;
+        }
+
+        const transactions = await getRegisterTransactions({
+            payer,
+            owner: signer,
+            keypair,
+            cluster: context,
+            init: !existing.exists,
+        });
+        const uploads = transactions.slice(0, -1);
+        const rent = existing.exists
+            ? 0n
+            : await rpc
+                  .getMinimumBalanceForRentExemption(BigInt(44 + PUBLIC_KEY_LENGTH[s] + SIGNATURE_LENGTH[s]))
+                  .send();
+        const fees = BigInt(transactions.length * (payer === signer ? 1 : 2) * 5000);
+        const { value: balance } = await rpc.getBalance(payer.address).send();
+        if (balance < rent + fees)
+            fail(`${payer.address} has ${balance} lamports, needs about ${rent + fees}: fund it or pass --payer`);
+        const payload = new Uint8Array(
+            uploads.flat().flatMap(ix => (ix.data![0] === 1 ? [...ix.data!.subarray(3)] : [])),
+        );
+
+        console.log(
+            `${SCHEME_NAMES[s]}: public key ${fingerprint(keypair.publicKey)}, ${uploads.length} transactions to upload`,
+        );
+        for (const [i, ix] of uploads.entries()) {
+            console.log(`  ${i + 1}/${uploads.length} ${await send(payer, ix)}`);
+        }
+
+        const pending = await fetchMaybeRecord(rpc, pda);
+        if (!pending.exists || !pending.data.payload.every((b, i) => b === payload[i]))
+            fail('uploaded payload does not match, not finalizing');
+        const check = verifyRecord({ ...pending.data, status: Status.Finalized }, context);
+        if (!check.valid || fingerprint(check.publicKey) !== fingerprint(keypair.publicKey))
+            fail('uploaded record does not verify, not finalizing');
+
+        console.log(`  finalize ${await send(payer, transactions.at(-1)!)}`);
+        const finalized = await fetchMaybeRecord(rpc, pda);
+        if (!finalized.exists) fail('record disappeared');
+        const result = verifyRecord(finalized.data, context);
+        console.log(`  ${result.valid ? `finalized at slot ${result.slot}, verified` : `NOT VALID: ${result.reason}`}`);
+    }
+}
+
+async function verify() {
+    const target = address(positionals[1] ?? fail('verify needs an address'));
+    const context = await cluster();
+    let found = false;
+    for (const s of SCHEMES.all) {
+        const [pda] = await findRecordPda({ owner: target, scheme: s });
+        const record = await fetchMaybeRecord(rpc, pda);
+        if (!record.exists) {
+            console.log(`${SCHEME_NAMES[s]}: no record`);
+            continue;
+        }
+        found = true;
+        const result = verifyRecord(record.data, context);
+        console.log(
+            result.valid
+                ? `${SCHEME_NAMES[s]}: valid, finalized at slot ${result.slot}, public key ${fingerprint(result.publicKey)} (${pda})`
+                : `${SCHEME_NAMES[s]}: not valid: ${result.reason} (${pda})`,
+        );
+    }
+    if (!found) process.exitCode = 1;
+}
+
+async function close() {
+    const [scheme] = schemes();
+    if (values.scheme === 'all') fail('close one scheme at a time');
+    const { signer } = await owner();
+    const [record] = await findRecordPda({ owner: signer.address, scheme });
+    const existing = await fetchMaybeRecord(rpc, record);
+    if (!existing.exists) fail(`no ${SCHEME_NAMES[scheme]} record for ${signer.address}`);
+    if (existing.data.status === Status.Finalized) fail('finalized records can never be closed');
+    console.log(
+        `closed ${await send(signer, [getCloseInstruction({ owner: signer, record, destination: signer.address })])}`,
+    );
+}
+
+const commands: Record<string, () => Promise<void>> = { register, verify, close };
+const command = commands[positionals[0] ?? ''];
+if (values.help || !command) {
+    console.log(USAGE);
+    process.exit(values.help ? 0 : 1);
+}
+try {
+    await command();
+} catch (error) {
+    const cause = (error as { cause?: Error }).cause;
+    fail(cause ? `${(error as Error).message}: ${cause.message}` : (error as Error).message);
+}
+process.exit(process.exitCode ?? 0);

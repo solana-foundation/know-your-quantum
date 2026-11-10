@@ -1,0 +1,31 @@
+{
+  "name": "know-your-quantum",
+  "type": "module",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Know Your Quantum",
+  "repository": "git@github.com:solana-foundation/know-your-quantum.git",
+  "license": "MIT",
+  "packageManager": "pnpm@12.16.1",
+  "scripts": {
+    "generate-clients": "pnpm run generate-idl && node ./scripts/generate-clients.ts",
+    "generate-idl": "cd program && GENERATE_IDL=1 cargo check",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix"
+  },
+  "dependencies": {
+    "@codama/renderers-js": "^2.8.0",
+    "@codama/renderers-rust": "^3.1.3",
+    "codama": "^1.11.0"
+  },
+  "devDependencies": {
+    "@solana-config/oxc": "^0.1.1",
+    "@types/node": "^26.6.6",
+    "oxfmt": "^0.75.0",
+    "oxlint": "^1.90.0",
+    "oxlint-tsgolint": "^7.0.2005",
+    "typescript": "^7.0.2"
+  }
+}

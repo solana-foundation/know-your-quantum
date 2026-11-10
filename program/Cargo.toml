@@ -1,0 +1,25 @@
+[package]
+name = "know-your-quantum"
+version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+
+[lib]
+name = "know_your_quantum"
+crate-type = ["lib", "cdylib"]
+
+[build-dependencies]
+codama = { workspace = true }
+serde_json = { workspace = true }
+
+[dependencies]
+codama = { workspace = true }
+pinocchio = { workspace = true }
+pinocchio-system = { workspace = true }
+solana-address = { workspace = true }
+solana-security-txt = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

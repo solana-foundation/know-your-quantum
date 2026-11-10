@@ -1,0 +1,14 @@
+/target
+node_modules
+dist/
+*keypair.json
+keys/
+.env*
+*.log
+test-ledger/
+.surfpool/
+.claude/
+.vscode/
+.idea/
+.DS_Store
+**/generated/

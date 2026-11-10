@@ -1,0 +1,18 @@
+[package]
+name = "know-your-quantum-verifier"
+version = { workspace = true }
+edition = { workspace = true }
+description = "Off-chain verifier for Know Your Quantum records"
+license = { workspace = true }
+repository = { workspace = true }
+include = ["Cargo.toml", "src/**/*.rs"]
+
+[dependencies]
+know-your-quantum-client = { workspace = true }
+ml-dsa = { workspace = true }
+slh-dsa = { workspace = true }
+solana-address = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

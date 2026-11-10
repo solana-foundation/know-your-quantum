@@ -1,0 +1,32 @@
+{
+  "name": "@solana/know-your-quantum-cli",
+  "version": "0.1.0",
+  "description": "Register and verify Know Your Quantum post-quantum keys for Solana wallets",
+  "repository": "git@github.com:solana-foundation/know-your-quantum.git",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "kyq": "./dist/kyq.js"
+  },
+  "files": [
+    "./dist"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsup",
+    "prepublishOnly": "npm run build",
+    "kyq": "node src/kyq.ts",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@noble/hashes": "^2.4.0",
+    "@scure/bip39": "^2.4.0",
+    "@solana/kit": "^8.6.0",
+    "@solana/know-your-quantum": "workspace:*",
+    "@solana/surfpool": "1.7.0",
+    "tsup": "^9.0.0",
+    "vitest": "^5.0.5"
+  }
+}

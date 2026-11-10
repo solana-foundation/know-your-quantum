@@ -1,0 +1,6 @@
+packages:
+  - 'clients/*'
+  - 'cli'
+
+allowBuilds:
+  esbuild: false
